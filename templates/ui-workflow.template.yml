@@ -1,0 +1,65 @@
+name: Build and deploy UI to Azure Static Web Apps
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:   # lets you start it manually from the Actions tab
+
+env:
+  UI_PROJECT: UI/UI.csproj
+  UI_SETTINGS_FILE: UI/wwwroot/appsettings.json
+  DOTNET_VERSION: '10.0.x'
+
+jobs:
+  build_and_deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      ENTRA_TENANT_ID: ${{ secrets.ENTRA_TENANT_ID }}
+      ENTRA_CLIENT_ID: ${{ secrets.ENTRA_CLIENT_ID }}
+      API_BASE_URL: ${{ secrets.API_BASE_URL }}
+      API_SCOPE: ${{ secrets.API_SCOPE }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Inject Entra ID settings
+        run: |
+          cat > "$UI_SETTINGS_FILE" <<EOF
+          {
+            "AzureAd": {
+              "Authority": "https://login.microsoftonline.com/$ENTRA_TENANT_ID",
+              "ClientId": "$ENTRA_CLIENT_ID",
+              "ValidateAuthority": true
+            },
+            "ApiBaseUrl": "$API_BASE_URL",
+            "ApiScope": "$API_SCOPE"
+          }
+          EOF
+
+      - name: Publish Blazor WASM
+        run: dotnet publish "$UI_PROJECT" -c Release -o publish/ui
+
+      - name: Get GitHub ID token
+        id: idtoken
+        uses: actions/github-script@v7
+        with:
+          script: return await core.getIDToken()
+          result-encoding: string
+
+      - name: Deploy to Static Web App
+        uses: Azure/static-web-apps-deploy@v1
+        with:
+          azure_static_web_apps_api_token: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN_CHANGE_ME }}   # <-- CHANGE ME
+          github_id_token: ${{ steps.idtoken.outputs.result }}
+          action: upload
+          skip_app_build: true
+          app_location: publish/ui/wwwroot
+          output_location: ""

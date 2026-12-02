@@ -1,0 +1,91 @@
+name: Build and deploy API to Azure Web App
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:   # lets you start it manually from the Actions tab
+
+env:
+  AZURE_WEBAPP_NAME: your-app-service-name   # <-- CHANGE ME (App Service name, e.g. sapi-api)
+  API_PROJECT: WebApi/PartsOrderTracker.Api/PartsOrderTracker.Api.csproj
+  WORKER_PROJECT: Worker/PartsOrderTracker.Worker/PartsOrderTracker.Worker.csproj
+  DOTNET_VERSION: '10.0.x'
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Restore
+        run: dotnet restore ${{ env.API_PROJECT }}
+
+      - name: Build
+        run: dotnet build ${{ env.API_PROJECT }} --configuration Release --no-restore
+
+      - name: Publish
+        run: dotnet publish ${{ env.API_PROJECT }} -c Release --no-build -o ${{ github.workspace }}/publish
+
+      - name: Publish Worker as continuous WebJob
+        run: dotnet publish ${{ env.WORKER_PROJECT }} -c Release -o ${{ github.workspace }}/publish/App_Data/jobs/continuous/OrderWorker
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: api-app
+          path: ${{ github.workspace }}/publish
+
+  deploy:
+    runs-on: windows-latest
+    needs: build
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Download artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: api-app
+          path: publish
+
+      - name: Login to Azure
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZUREAPPSERVICE_CLIENTID_CHANGE_ME }}                # <-- CHANGE ME
+          tenant-id: ${{ secrets.AZUREAPPSERVICE_TENANTID_CHANGE_ME }}                # <-- CHANGE ME
+          subscription-id: ${{ secrets.AZUREAPPSERVICE_SUBSCRIPTIONID_CHANGE_ME }}    # <-- CHANGE ME
+
+      - name: Copy GitHub secrets to App Service settings
+        uses: azure/appservice-settings@v1
+        with:
+          app-name: ${{ env.AZURE_WEBAPP_NAME }}
+          mask-inputs: true
+          app-settings-json: |
+            [
+              { "name": "MongoDb__ConnectionString",        "value": "${{ secrets.MONGODB__CONNECTIONSTRING }}",        "slotSetting": false },
+              { "name": "MongoDb__DatabaseName",            "value": "${{ secrets.MONGODB__DATABASENAME }}",            "slotSetting": false },
+              { "name": "AzureAd__Instance",                "value": "https://login.microsoftonline.com/",              "slotSetting": false },
+              { "name": "AzureAd__TenantId",                "value": "${{ secrets.AZUREAD__TENANTID }}",                "slotSetting": false },
+              { "name": "AzureAd__ClientId",                "value": "${{ secrets.AZUREAD__CLIENTID }}",                "slotSetting": false },
+              { "name": "Azure__SignalR__ConnectionString", "value": "${{ secrets.AZURE__SIGNALR__CONNECTIONSTRING }}", "slotSetting": false },
+              { "name": "Cors__AllowedOrigins__0",          "value": "${{ secrets.CORS__ALLOWEDORIGINS__0 }}",          "slotSetting": false },
+              { "name": "Worker__BatchSize",                "value": "${{ secrets.WORKER__BATCHSIZE }}",                "slotSetting": false },
+              { "name": "Worker__ErrorDelaySeconds",        "value": "${{ secrets.WORKER__ERRORDELAYSECONDS }}",        "slotSetting": false },
+              { "name": "Worker__PollIntervalSeconds",      "value": "${{ secrets.WORKER__POLLINTERVALSECONDS }}",      "slotSetting": false },
+              { "name": "Worker__ProcessingDelaySeconds",   "value": "${{ secrets.WORKER__PROCESSINGDELAYSECONDS }}",   "slotSetting": false }
+            ]
+
+      - name: Deploy to Azure Web App
+        uses: azure/webapps-deploy@v3
+        with:
+          app-name: ${{ env.AZURE_WEBAPP_NAME }}
+          slot-name: 'Production'
+          package: publish

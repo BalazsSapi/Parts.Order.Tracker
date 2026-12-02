@@ -18,9 +18,15 @@ builder.Services.AddSwaggerGen();
 builder.Services.AddProblemDetails();
 
 //CORS: allow the Blazor UI (different origin) to call this API; AllowCredentials is required by SignalR
+//Origins come from "Cors:AllowedOrigins" (Azure: Cors__AllowedOrigins__0, Cors__AllowedOrigins__1, ...)
+var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()
+  is { Length: > 0 } configuredOrigins
+    ? configuredOrigins
+    : ["https://localhost:7053"];
+
 builder.Services.AddCors(options =>
   options.AddPolicy("UiPolicy", policy =>
-    policy.WithOrigins("https://localhost:7053")
+    policy.WithOrigins(allowedOrigins)
       .AllowAnyHeader()
       .AllowAnyMethod()
       .AllowCredentials()));
